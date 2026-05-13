@@ -1159,6 +1159,20 @@ function saveUserRooms(rooms) {
   localStorage.setItem('hifive_rooms', JSON.stringify(rooms || []));
 }
 
+// ── FIRESTORE ROOMS ──
+async function saveRoomToFirestore(room) {
+  try {
+    await setDoc(doc(db, 'rooms', room.id), room);
+  } catch(e) { console.error('saveRoom error', e); }
+}
+async function loadRoomsFromFirestore() {
+  try {
+    const snap = await getDocs(collection(db, 'rooms'));
+    return snap.docs.map(d => d.data());
+  } catch(e) { console.error('loadRooms error', e); return []; }
+}
+let firestoreRooms = [];
+
 // ── TOAST ──
 function toast(msg) {
   const t = document.createElement('div');
@@ -1248,7 +1262,7 @@ async function loginSuccess(firebaseUser) {
   closeAuth();
   updateAuthUI();
   showScreen('screen-talk');
-  renderRooms();
+  await renderRooms();
   renderConnect();
   renderHiFiVE();
   renderProfileView();
@@ -1340,7 +1354,7 @@ document.querySelectorAll('.nav-item').forEach(btn => {
     if (!currentUser) { openAuth('signin'); return; }
     showScreen(btn.dataset.screen);
     if (btn.dataset.screen === 'screen-profile') renderProfileView();
-    if (btn.dataset.screen === 'screen-talk') renderRooms();
+    if (btn.dataset.screen === 'screen-talk') renderRooms(); // async - fire and forget on tab switch
     if (btn.dataset.screen === 'screen-connect') renderConnect();
     if (btn.dataset.screen === 'screen-hifive') renderHiFiVE();
   };
@@ -1348,14 +1362,14 @@ document.querySelectorAll('.nav-item').forEach(btn => {
 
 // ── ROOMS ──
 function getAllRooms() {
-  const stored = loadUserRooms();
-  // Normalize sample rooms to use .lang
   const samples = SAMPLE_ROOMS_DEFAULT.map(r => ({ ...r, lang: r.lang || r.language || '' }));
-  return [...stored, ...samples];
+  return [...firestoreRooms, ...samples];
 }
 
-function renderRooms() {
+async function renderRooms() {
   const container = document.getElementById('room-cards');
+  container.innerHTML = '<div style="color:var(--text3);font-size:.85rem;text-align:center;padding:20px">Loading rooms…</div>';
+  firestoreRooms = await loadRoomsFromFirestore();
   container.innerHTML = '';
   const allRooms = getAllRooms();
   allRooms.forEach(room => {
@@ -1393,8 +1407,14 @@ function joinRoom(room) {
   const stageEl = document.getElementById('stage-avatars');
   stageEl.innerHTML = '';
   const speakers = room.speakers && room.speakers.length > 0 ? [...room.speakers] : [];
-  if (room.isUserRoom) speakers.unshift(room.createdBy + ' (Host)');
-  const allSpeakers = [...speakers, currentUser.name + ' (You)'];
+  const isHost = room.createdBy === currentUser.name;
+  if (isHost) {
+    speakers.unshift(currentUser.name + ' (You · Host)');
+  } else {
+    if (room.createdBy) speakers.unshift(room.createdBy + ' (Host)');
+    speakers.push(currentUser.name + ' (You)');
+  }
+  const allSpeakers = [...speakers];
   allSpeakers.forEach(name => {
     const wrap = document.createElement('div');
     wrap.className = 'stage-avatar';
@@ -1960,7 +1980,7 @@ document.getElementById('open-create-room').onclick = () => {
 document.getElementById('close-create-room').onclick = () => document.getElementById('create-room-modal').classList.add('hidden');
 document.getElementById('create-room-modal').onclick = e => { if (e.target === document.getElementById('create-room-modal')) document.getElementById('create-room-modal').classList.add('hidden'); };
 
-document.getElementById('cr-submit-btn').onclick = () => {
+document.getElementById('cr-submit-btn').onclick = async () => {
   const name = document.getElementById('cr-name').value.trim();
   const lang = document.getElementById('cr-lang').value;
   const topic = document.getElementById('cr-topic').value.trim();
@@ -1975,12 +1995,9 @@ document.getElementById('cr-submit-btn').onclick = () => {
     createdBy: currentUser.name,
     createdAt: new Date().toISOString()
   };
-  const stored = loadUserRooms();
-  stored.unshift(newRoom);
-  saveUserRooms(stored);
-  userRooms = stored;
+  await saveRoomToFirestore(newRoom);
   document.getElementById('create-room-modal').classList.add('hidden');
-  renderRooms();
+  await renderRooms();
   toast('🎤 Room "' + name + '" created!');
   setTimeout(() => joinRoom(newRoom), 300);
 };
